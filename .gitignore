@@ -1,0 +1,7 @@
+# Compilado y archivos locales / build output and local files
+*.exe
+*.exe.config
+*.pdb
+src/*.ico
+tokenmeter.ini
+*.tsv
