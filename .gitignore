@@ -5,3 +5,6 @@
 src/*.ico
 tokenmeter.ini
 *.tsv
+*.png.tmp
+/demo.png
+/usage.tsv

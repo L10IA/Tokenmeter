@@ -1,0 +1,32 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compile with the .NET Framework csc
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File build.ps1
+
+      - name: Smoke test (no logs on the runner, demo render)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Start-Process .\Tokenmeter.exe -ArgumentList '--nocache','--dump','usage.tsv' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path usage.tsv)) { throw 'dump failed' }
+          $p = Start-Process .\Tokenmeter.exe -ArgumentList '--snapshot','demo.png','--demo','--lang','en' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or (Get-Item demo.png).Length -lt 5000) { throw 'snapshot failed' }
+          Write-Host 'OK'

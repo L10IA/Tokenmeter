@@ -93,12 +93,12 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 foreach ($d in $pngs) { $bw.Write($d) }
 [System.IO.File]::WriteAllBytes($ico, $out.ToArray())
 
-# Si Tokenmeter está abierto, cerrarlo para poder reemplazar el .exe.
-Get-Process Tokenmeter -ErrorAction SilentlyContinue | Stop-Process -Force
+# Si este Tokenmeter.exe está abierto, cerrarlo para poder reemplazarlo (solo este, no otras copias).
+Get-Process Tokenmeter -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
 Start-Sleep -Milliseconds 300
 
 & $csc /nologo /target:winexe /optimize+ /codepage:65001 "/out:$exe" "/win32icon:$ico" `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll "$src"
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll (Join-Path $here 'src\*.cs')
 if ($LASTEXITCODE -ne 0) { throw "La compilación falló" }
 
 # Menos memoria: GC de estación de trabajo sin hilo en segundo plano.
