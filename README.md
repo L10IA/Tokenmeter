@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="96" align="right" alt="">
+
 # Tokenmeter
 
 **A tiny Windows desktop widget that shows exactly how many tokens you spend in Claude Code and Codex, read straight from their local logs.**
@@ -38,9 +40,11 @@ I checked it against an independent Python script that uses a full JSON parser: 
 Requirements: Windows 10/11 with .NET Framework 4.7.2+ (already part of Windows).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build.ps1
+powershell -ExecutionPolicy Bypass -File build.ps1 -Shortcut
 .\Tokenmeter.exe
 ```
+
+`-Shortcut` also puts a Tokenmeter shortcut on your desktop (leave it out if you don't want one).
 
 - **Drag** to move it (the position is saved).
 - **Click** to toggle exact numbers.
@@ -99,11 +103,11 @@ Cuenta cada mensaje de Claude Code una sola vez (por `message.id` + `requestId`)
 ### Compilar y usar
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build.ps1
+powershell -ExecutionPolicy Bypass -File build.ps1 -Shortcut
 .\Tokenmeter.exe
 ```
 
-Arrástralo para moverlo. La configuración está en `tokenmeter.ini`, junto al exe (ver la tabla de arriba). Para que arranque con Windows, usa el menú del clic derecho.
+`-Shortcut` crea además un acceso directo en el escritorio. Arrástralo para moverlo. La configuración está en `tokenmeter.ini`, junto al exe (ver la tabla de arriba). Para que arranque con Windows, usa el menú del clic derecho.
 
 ## License
 
