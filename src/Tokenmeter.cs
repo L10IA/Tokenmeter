@@ -89,6 +89,7 @@ namespace Tokenmeter
         public readonly object Sync = new object();
         public string FilePath;
         public string ClaudeDir, CodexDir, GeminiDir, AntigravityAppDir, Language = "auto";
+        public string ClaudeExe = "", CodexExe = "", AntigravityExe = "";   // vacío = buscar en las rutas habituales
         public int Days = 30, RefreshSeconds = 30, X = int.MinValue, Y = int.MinValue;
         public bool TopMost, Exact, ShowClaude = true, ShowCodex = true, ShowAntigravity = true;
         public double Opacity = 0.97;
@@ -148,6 +149,9 @@ namespace Tokenmeter
                     case "codexdir": if (v.Length > 0) c.CodexDir = v; break;
                     case "geminidir": if (v.Length > 0) c.GeminiDir = v; break;
                     case "antigravityappdir": if (v.Length > 0) c.AntigravityAppDir = v; break;
+                    case "claudeexe": c.ClaudeExe = v; break;
+                    case "codexexe": c.CodexExe = v; break;
+                    case "antigravityexe": c.AntigravityExe = v; break;
                     case "language": c.Language = v.ToLowerInvariant(); break;
                     case "days": c.Days = Clamp(ParseInt(v, 30), 7, 365); break;
                     case "refreshseconds": c.RefreshSeconds = Clamp(ParseInt(v, 30), 5, 3600); break;
@@ -186,6 +190,10 @@ namespace Tokenmeter
                 sb.AppendLine("CodexDir=" + Clean(CodexDir));
                 sb.AppendLine("GeminiDir=" + Clean(GeminiDir));
                 sb.AppendLine("AntigravityAppDir=" + Clean(AntigravityAppDir));
+                sb.AppendLine("# Programas para el botón «Iniciar sesión» (vacío = buscarlos solo; únicamente archivos .exe)");
+                sb.AppendLine("ClaudeExe=" + Clean(ClaudeExe));
+                sb.AppendLine("CodexExe=" + Clean(CodexExe));
+                sb.AppendLine("AntigravityExe=" + Clean(AntigravityExe));
                 sb.AppendLine("# Idioma: auto | es | en");
                 sb.AppendLine("Language=" + Language);
                 sb.AppendLine("# Días de historial (7-365) y segundos entre lecturas");
@@ -327,6 +335,7 @@ namespace Tokenmeter
     // vista inmutable que dibuja el widget
     class AcctView
     {
+        public bool Active; public string Email;   // cuenta con la sesión iniciada; correo para el inicio de sesión
         public Kind Kind; public string Key, Name; public bool Unassigned;
         public Tot Today = new Tot(); public long D7, D30, Max30, DailyLimit;
         public long[] Spark = new long[14];
@@ -1009,6 +1018,8 @@ namespace Tokenmeter
                         if (a == claimer && unassigned != null) parts.Add(unassigned);
                         AcctView av = MakeView(p, parts, a.Id, a.Name.Length > 0 ? a.Name : a.Id);
                         av.DailyLimit = a.DailyLimit; av.Limit5h = a.Limit5h; av.LimitWeek = a.LimitWeek;
+                        av.Active = !string.IsNullOrEmpty(p.ActiveAcct) && string.Equals(p.ActiveAcct, a.Id, StringComparison.OrdinalIgnoreCase);
+                        av.Email = p.Kind == Kind.Codex ? a.Email : a.Id;
                         g.Rows.Add(av);
                     }
                     if (unassigned != null && claimer == null && HasData(unassigned))
@@ -1516,6 +1527,85 @@ namespace Tokenmeter
         }
     }
 
+    // ---------------------------------------------------------------- inicio de sesión
+    // El botón «Iniciar sesión» abre el inicio de sesión OFICIAL de cada herramienta, que se completa en el
+    // navegador. Medidas de seguridad:
+    //   - Se ejecuta el .exe directamente (sin cmd ni PowerShell): ningún texto se interpreta como comando.
+    //   - Argumentos fijos; el único dato variable (el correo) se valida con un patrón estricto.
+    //   - Solo se aceptan rutas absolutas a archivos .exe (rutas conocidas, PATH absoluto o la del .ini).
+    //   - Tokenmeter no lee la salida del programa ni ve, guarda o transmite contraseñas o tokens.
+    static class Login
+    {
+        static readonly System.Text.RegularExpressions.Regex SafeEmail = new System.Text.RegularExpressions.Regex(
+            @"\A[A-Za-z0-9][A-Za-z0-9._%+\-]{0,63}@[A-Za-z0-9][A-Za-z0-9.\-]{0,189}\.[A-Za-z]{2,24}\z");   // \z: sin saltos de línea finales
+
+        public static bool IsSafeEmail(string e) { return !string.IsNullOrEmpty(e) && e.Length <= 254 && SafeEmail.IsMatch(e); }
+
+        // Devuelve la ruta completa si f es exactamente el programa esperado en un disco local; si no, null.
+        static string Check(string f, string exeName)
+        {
+            if (string.IsNullOrEmpty(f)) return null;
+            try
+            {
+                f = f.Trim();
+                // Solo "X:\..." en un disco local: nada de rutas de red (\\servidor), relativas o "C:archivo".
+                if (f.Length < 4 || !char.IsLetter(f[0]) || f[1] != ':' || (f[2] != '\\' && f[2] != '/')) return null;
+                if (f.IndexOf(':', 2) >= 0) return null;                    // sin flujos alternativos (a.txt:x.exe)
+                string full = Path.GetFullPath(f);
+                if (!string.Equals(Path.GetFileName(full), exeName, StringComparison.OrdinalIgnoreCase)) return null;
+                if (new DriveInfo(full.Substring(0, 1)).DriveType != DriveType.Fixed) return null;
+                return File.Exists(full) ? full : null;
+            }
+            catch { return null; }
+        }
+
+        public static string FindExe(string configured, string exeName, params string[] known)
+        {
+            if (!string.IsNullOrEmpty(configured)) return Check(configured, exeName);   // la ruta del .ini manda
+            foreach (string k in known) { string f = Check(k, exeName); if (f != null) return f; }
+            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
+            foreach (string raw in path.Split(';'))
+            {
+                string dir = raw.Trim().Trim('"');
+                if (dir.Length == 0) continue;
+                try { string f = Check(Path.Combine(dir, exeName), exeName); if (f != null) return f; } catch { }
+            }
+            return null;
+        }
+
+        public static string Exe(Kind k, Config c)
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (k == Kind.Claude) return FindExe(c.ClaudeExe, "claude.exe", Path.Combine(home, ".local", "bin", "claude.exe"));
+            if (k == Kind.Codex) return FindExe(c.CodexExe, "codex.exe", Path.Combine(local, "Programs", "OpenAI", "Codex", "bin", "codex.exe"));
+            return FindExe(c.AntigravityExe, "Antigravity.exe", Path.Combine(local, "Programs", "antigravity", "Antigravity.exe"));
+        }
+
+        public static Process Start(Kind k, string email, Config c, out string error)
+        {
+            error = null;
+            string exe = Exe(k, c);
+            if (exe == null)
+            {
+                string tool = k == Kind.Claude ? "claude.exe" : k == Kind.Codex ? "codex.exe" : "Antigravity.exe";
+                error = L.T("No encontré " + tool + ". Indica su ruta en tokenmeter.ini (Configurar cuentas…).",
+                            "Couldn't find " + tool + ". Set its path in tokenmeter.ini (Configure accounts…).");
+                return null;
+            }
+            string args = "";
+            if (k == Kind.Claude) { args = "auth login"; if (IsSafeEmail(email)) args += " --email=" + email; }
+            else if (k == Kind.Codex) args = "login";
+            ProcessStartInfo psi = new ProcessStartInfo(exe, args)
+            {
+                UseShellExecute = false,      // sin shell
+                CreateNoWindow = false,       // la herramienta muestra su propia ventana
+                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            };
+            return Process.Start(psi);
+        }
+    }
+
     // ---------------------------------------------------------------- widget
     class Widget : Form
     {
@@ -1558,10 +1648,14 @@ namespace Tokenmeter
 
         System.Windows.Forms.Timer ui;
         System.Threading.Timer scanTimer;
-        int scanning, firstDone;
+        int scanning, firstDone, rescan;
         DateTime lastPaint;
         Point downAt, formAt; bool down, moved;
-        string expanded;
+        string expanded, hover;
+        string note; DateTime noteUntil;        // aviso temporal en la cabecera
+        DateTime fastUntil = DateTime.MinValue; // tras pulsar «Iniciar sesión» se vigila más a menudo
+        class Hit { public Rectangle R; public Kind Kind; public string Email; }
+        readonly List<Hit> hits = new List<Hit>();
         ToolStripMenuItem miExact, miTop, miStart;
 
         class Item { public bool Header; public Rectangle R; public GroupView G; public AcctView A; }
@@ -1701,8 +1795,13 @@ namespace Tokenmeter
 
         void ScanTick(object state)
         {
-            if (Interlocked.Exchange(ref scanning, 1) == 1) return;
-            try { eng.Scan(); }
+            // Si ya hay una lectura en curso, se pide otra al terminar (no se pierde la posterior al inicio de sesión).
+            if (Interlocked.Exchange(ref scanning, 1) == 1) { Interlocked.Exchange(ref rescan, 1); return; }
+            try
+            {
+                do { Interlocked.Exchange(ref rescan, 0); eng.Scan(); }
+                while (Interlocked.CompareExchange(ref rescan, 0, 0) == 1);
+            }
             catch { }
             finally { Interlocked.Exchange(ref scanning, 0); }
             try { BeginInvoke(new Action(AfterScan)); } catch { }
@@ -1710,6 +1809,11 @@ namespace Tokenmeter
 
         void AfterScan()
         {
+            if (fastUntil != DateTime.MinValue && DateTime.Now > fastUntil)
+            {
+                fastUntil = DateTime.MinValue;
+                SetTimer(cfg.RefreshSeconds * 1000, cfg.RefreshSeconds * 1000);
+            }
             Relayout();
             if (Interlocked.Exchange(ref firstDone, 1) == 0)
             {
@@ -1740,7 +1844,17 @@ namespace Tokenmeter
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if (!down) return;
+            if (!down)
+            {
+                string over = null; int h;
+                foreach (Item it in BuildLayout(eng.Current, out h))
+                    if (!it.Header && it.R.Contains(e.Location)) { over = it.A.Key; break; }
+                bool onButton = false;
+                foreach (Hit ht in hits) if (ht.R.Contains(e.Location)) onButton = true;
+                Cursor = onButton ? Cursors.Hand : Cursors.Default;
+                if (over != hover) { hover = over; Invalidate(); }
+                return;
+            }
             Point c = Cursor.Position;
             if (!moved && Math.Abs(c.X - downAt.X) + Math.Abs(c.Y - downAt.Y) < 4) return;
             moved = true;
@@ -1753,6 +1867,8 @@ namespace Tokenmeter
             down = false;
             if (moved) { cfg.X = Left; cfg.Y = Top; cfg.Save(); return; }
             if (e.Button != MouseButtons.Left) return;
+            foreach (Hit ht in hits)
+                if (ht.R.Contains(e.Location)) { StartLogin(ht); return; }
             int h;
             foreach (Item it in BuildLayout(eng.Current, out h))
                 if (!it.Header && it.R.Contains(e.Location))
@@ -1763,9 +1879,79 @@ namespace Tokenmeter
                 }
         }
 
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover != null) { hover = null; Invalidate(); }
+        }
+
+        void StartLogin(Hit h)
+        {
+            // Un solo inicio de sesión a la vez; Antigravity, como mucho un intento cada 5 s.
+            if (loginBusy) { ShowNote(L.T("Ya hay un inicio de sesión abierto", "A sign-in is already open"), 8); return; }
+            if (h.Kind == Kind.Antigravity && (DateTime.Now - lastAgLaunch).TotalSeconds < 5) return;
+
+            string err = null; Process pr = null;
+            try { pr = Login.Start(h.Kind, h.Email, cfg, out err); }
+            catch (Exception ex) { err = ex.Message; }
+            if (pr == null)
+            {
+                MessageBox.Show(this, err ?? L.T("No se pudo abrir el inicio de sesión.", "Couldn't open the sign-in."), "Tokenmeter", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            fastUntil = DateTime.Now.AddMinutes(3);
+            SetTimer(1500, 3000);
+            if (h.Kind == Kind.Antigravity)
+            {
+                lastAgLaunch = DateTime.Now;
+                pr.Dispose();
+                ShowNote(L.T("Cambia de cuenta en Antigravity", "Switch account in Antigravity"), 120);
+                return;
+            }
+            loginBusy = true;
+            ShowNote(L.T("Completa el inicio en el navegador", "Finish signing in in your browser"), 180);
+            pr.EnableRaisingEvents = true;
+            pr.Exited += delegate
+            {
+                int code = -1;
+                try { code = pr.ExitCode; } catch { }
+                try { pr.Dispose(); } catch { }
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    BeginInvoke(new Action(delegate
+                    {
+                        loginBusy = false;
+                        ShowNote(code == 0 ? L.T("Sesión iniciada", "Signed in") : L.T("El inicio de sesión no terminó", "Sign-in didn't finish"), 20);
+                        ThreadPool.QueueUserWorkItem(ScanTick);
+                    }));
+                }
+                catch { }
+            };
+        }
+
+        bool loginBusy;
+        DateTime lastAgLaunch = DateTime.MinValue;
+
+        // Cambia la frecuencia de lectura sin fallar si el temporizador ya se liberó al cerrar.
+        void SetTimer(int due, int period)
+        {
+            System.Threading.Timer t = scanTimer;
+            if (t == null) return;
+            try { t.Change(due, period); } catch (ObjectDisposedException) { }
+        }
+
+        void ShowNote(string text, int seconds)
+        {
+            note = text; noteUntil = DateTime.Now.AddSeconds(seconds);
+            Invalidate();
+        }
+
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            if (scanTimer != null) scanTimer.Dispose();
+            System.Threading.Timer t = scanTimer;
+            scanTimer = null;
+            if (t != null) t.Dispose();
             base.OnFormClosed(e);
         }
 
@@ -1802,6 +1988,8 @@ namespace Tokenmeter
             if (prog != null) status = L.T("Leyendo ", "Reading ") + prog;
             else if (v == null) status = "";
             else status = L.T("hoy ", "today ") + NumShort(v.Today) + "  ·  " + v.Updated.ToString("HH:mm");
+            if (note != null && DateTime.Now < noteUntil) status = note;
+            hits.Clear();
             TextRight(g, status, fSmall, MUTED, W - PAD - 6, 13);
 
             int total;
@@ -1820,7 +2008,13 @@ namespace Tokenmeter
         {
             Color accent = Accent(gv.Kind);
             Txt(g, gv.Name.ToUpperInvariant(), fSmallB, accent, r.X + 4, r.Y + 3);
-            if (gv.Rows.Count > 1) TextRight(g, L.T("hoy ", "today ") + NumShort(gv.Today), fSmall, FAINT, r.Right - 4, r.Y + 3);
+            if (snapshot) { if (gv.Rows.Count > 1) TextRight(g, L.T("hoy ", "today ") + NumShort(gv.Today), fSmall, FAINT, r.Right - 4, r.Y + 3); return; }
+            string add = L.T("+ cuenta", "+ account");
+            SizeF sz = g.MeasureString(add, fSmallB);
+            Rectangle btn = new Rectangle((int)(r.Right - sz.Width - 2), r.Y + 1, (int)sz.Width + 2, 16);
+            Txt(g, add, fSmallB, Color.FromArgb(200, accent), btn.X + 2, r.Y + 3);
+            hits.Add(new Hit { R = btn, Kind = gv.Kind, Email = null });
+            if (gv.Rows.Count > 1) TextRight(g, L.T("hoy ", "today ") + NumShort(gv.Today), fSmall, FAINT, btn.X - 8, r.Y + 3);
         }
 
         void DrawRow(Graphics g, AcctView a, Rectangle r)
@@ -1838,8 +2032,12 @@ namespace Tokenmeter
             string sub = a.Unassigned ? L.T("historial anterior", "earlier history") : ShortModel(a.TopModel);
             string seen = LastSeenShort(a.LastEvent);
             if (seen.Length > 0) sub = sub.Length > 0 ? sub + " · " + seen : seen;
-            using (SolidBrush b = new SolidBrush(MUTED))
-                g.DrawString(sub, fSmall, b, new RectangleF(r.X + 15, r.Y + 31, nameW, 16), ellipsis);
+            if (a.Active) sub = L.T("● activa", "● active") + (sub.Length > 0 ? " · " + sub : "");
+            if (!snapshot && !a.Active && !a.Unassigned && hover == a.Key)
+                LoginButton(g, a, new Rectangle(r.X + 13, r.Y + 29, 96, 18));
+            else
+                using (SolidBrush b = new SolidBrush(a.Active ? accent : MUTED))
+                    g.DrawString(sub, fSmall, b, new RectangleF(r.X + 15, r.Y + 31, nameW, 16), ellipsis);
 
             long now = Engine.ToUnix(DateTime.UtcNow);
             int rs = 34, ry = r.Y + 4;
@@ -1857,6 +2055,18 @@ namespace Tokenmeter
             Font vf = cfg.Exact ? fRowValExact : fRowVal;
             TextRight(g, Num(a.Today.Total), vf, a.Today.Total > 0 ? TEXT : FAINT, r.Right - 10, cfg.Exact ? r.Y + 9 : r.Y + 6);
             TextRight(g, "7 d  " + NumShort(a.D7), fSmall, MUTED, r.Right - 10, r.Y + 32);
+        }
+
+        void LoginButton(Graphics g, AcctView a, Rectangle b)
+        {
+            Color accent = Accent(a.Kind);
+            using (GraphicsPath gp = Round(b, 9))
+            {
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(40, accent))) g.FillPath(fill, gp);
+                using (Pen pen = new Pen(Color.FromArgb(160, accent))) g.DrawPath(pen, gp);
+            }
+            Center(g, L.T("Iniciar sesión", "Sign in"), fSmallB, TEXT, b.X + b.Width / 2f, b.Y + 2);
+            hits.Add(new Hit { R = b, Kind = a.Kind, Email = a.Email });
         }
 
         void MiniRing(Graphics g, double pct, int x, int y, int size, string label, Color accent, bool warn)
@@ -1902,7 +2112,9 @@ namespace Tokenmeter
                 g.DrawString(s.Name, fTitle, b, new RectangleF(r.X + 27, r.Y + 8, 170, 22), ellipsis);
             string sub = ShortModel(s.TopModel);
             if (s.Kind == Kind.Codex && !string.IsNullOrEmpty(s.Plan)) sub = PlanName(s.Plan) + (sub.Length > 0 ? " · " + sub : "");
-            TextRight(g, sub, fSmall, MUTED, r.Right - 12, r.Y + 12);
+            if (s.Active) TextRight(g, L.T("● activa", "● active") + (sub.Length > 0 ? " · " + sub : ""), fSmall, accent, r.Right - 12, r.Y + 12);
+            else if (!snapshot && !s.Unassigned) LoginButton(g, s, new Rectangle(r.Right - 108, r.Y + 9, 96, 18));
+            else TextRight(g, sub, fSmall, MUTED, r.Right - 12, r.Y + 12);
 
             int gy = r.Y + 38, gs = 64;
             int g1 = r.X + 12, g2 = r.X + 12 + gs + 10;

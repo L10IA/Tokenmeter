@@ -43,6 +43,20 @@ How usage is split when you use several accounts in the same app:
 
 Right-click → *Configure accounts…* opens the file and applies your changes when you close it.
 
+### Signing in and switching accounts
+
+The account currently signed in to each tool is marked **● active**. Hover over any other account and click **Sign in**, or use **+ account** next to a tool's name:
+
+| Tool | What the button starts |
+|---|---|
+| Claude Code | `claude.exe auth login --email=<that account>` (the e-mail is pre-filled) |
+| ChatGPT · Codex | `codex.exe login` |
+| Antigravity | the Antigravity app, where you switch account from your profile menu |
+
+You finish signing in on the service's own page in your browser. Tokenmeter then checks every few seconds and marks the new active account. Signing in replaces the session the tool had before, the same as running the command yourself.
+
+Tokenmeter never sees your password or tokens: it starts the official program directly, without a shell, with fixed arguments and a strictly validated e-mail, and it does not read the program's output. Executables are taken only from local disks and must be exactly `claude.exe`, `codex.exe` or `Antigravity.exe`. Set `ClaudeExe`, `CodexExe` or `AntigravityExe` in the ini if they are installed somewhere unusual.
+
 ## Why it is accurate
 
 - **Claude Code** (`~/.claude/projects/**/*.jsonl`, subagents included): one entry per API message. Claude Code writes several lines per message with the same `message.id` + `requestId`, so each one is counted once.
@@ -77,6 +91,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -Shortcut
 |---|---|---|
 | `ClaudeDir` / `CodexDir` / `GeminiDir` | `%USERPROFILE%\.claude` / `.codex` / `.gemini` | Data folders (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` are honoured) |
 | `AntigravityAppDir` | `%APPDATA%\Antigravity` | Where Antigravity keeps the signed-in account |
+| `ClaudeExe` / `CodexExe` / `AntigravityExe` | (auto) | Programs started by **Sign in**: local `.exe` with that exact name |
 | `Language` | `auto` | `es`, `en` or `auto` |
 | `Days` | `30` | History window (7–365) |
 | `RefreshSeconds` | `30` | Seconds between reads |
@@ -124,6 +139,14 @@ Tokenmeter detecta tus cuentas y las añade a `tokenmeter.ini`: solo tienes que 
 - **Claude Code** y **Antigravity** no la guardan. Tokenmeter anota qué cuenta tiene la sesión iniciada y asigna cada mensaje por su hora. Funciona desde que Tokenmeter empieza a seguir las cuentas, así que conviene activar *Iniciar con Windows*. El uso anterior aparece como *Sin asignar*, salvo que tengas una sola cuenta o pongas `Historial=si` en una.
 
 Clic derecho → *Configurar cuentas…* abre el archivo y aplica los cambios al cerrarlo.
+
+**Iniciar sesión y cambiar de cuenta.** La cuenta con la sesión iniciada en cada herramienta aparece como **● activa**. Pasa el ratón por otra cuenta y pulsa **Iniciar sesión**, o usa **+ cuenta** junto al nombre de la herramienta. Se abre el inicio de sesión oficial:
+
+- Claude Code: `claude auth login`, con el correo ya rellenado.
+- Codex: `codex login`.
+- Antigravity: se abre la app, donde cambias de cuenta desde tu perfil.
+
+Terminas en la página del servicio, en tu navegador, y Tokenmeter detecta la nueva cuenta activa en unos segundos. Tokenmeter nunca ve tu contraseña ni tus tokens: lanza el programa oficial sin shell, con argumentos fijos y el correo validado, y no lee su salida.
 
 ### Precisión
 
